@@ -13,6 +13,7 @@ Plugin `afresto-shared` berisi standar tim yang dipakai **bersama**:
 - `afresto-code-style` — gaya penulisan & **arsitektur modul** backend Go (routes/handler/service/repository/deps/dto, kelas A/B/C) + struktur web/mobile.
 - `afresto-testing` — strategi & konvensi test backend Go (piramida, mock tanpa library).
 - `afresto-deploy` — prosedur commit & deploy + gerbang mutu Go.
+- `afresto-ota` — OTA tepat sasaran: armada/kanal AKTIF Afresto Exam & LMS, rencana kanal yang disetujui pemilik sebelum terbit.
 
 Skill khas satu repo (`afresto-db-change`, `afresto-penilaian`, `afresto-mobile`)
 **TIDAK di sini** — mereka tinggal di `.claude/skills/` repo masing-masing dan ikut otomatis saat `git pull`.

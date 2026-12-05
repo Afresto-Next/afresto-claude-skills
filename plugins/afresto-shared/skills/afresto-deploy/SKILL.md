@@ -223,6 +223,9 @@ cd <repo-projectTwo> && git worktree remove --force /c/wtd && git worktree prune
 </details>
 
 ### 5. Mobile OTA — repo terpisah, `--environment` WAJIB
+> 🔴 **Sebelum OTA apa pun (Exam maupun LMS): baca skill `afresto-ota`** — armada/kanal aktif & rencana
+> kanal yang wajib disetujui pemilik. Bagian ini hanya mekaniknya.
+
 ```bash
 cd "<repo-mobile>"
 npx eas update --branch preview --environment preview --message "…" --non-interactive
