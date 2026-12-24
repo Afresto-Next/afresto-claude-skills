@@ -5,8 +5,10 @@ description: >-
   aplikasi mobile LMS Afresto Next, dari repo mana pun. Berisi: daftar armada/kanal AKTIF per
   aplikasi & platform, cara memutuskan sasaran dari label PR & diff, RENCANA kanal yang wajib
   disetujui pemilik sebelum terbit, dan jebakan (armada dorman, iPhone ikut kanal production,
-  runtime LMS tetap tanpa pagar sidik jari, eas update mengirim working tree). Picu saat: "kirim
-  OTA", "OTA ke produksi", menerbitkan update Expo, atau sesudah PR aplikasi di-merge.
+  runtime LMS tetap tanpa pagar sidik jari, eas update mengirim working tree), APK preview Exam
+  terpisah (co.afresto.exam.preview, build wajib APP_VARIANT=preview), dan jalur tanpa laptop
+  Konsol Platform → Rilis Aplikasi. Picu saat: "kirim OTA", "OTA ke produksi", "preview Exam",
+  build APK preview, menerbitkan update Expo, atau sesudah PR aplikasi di-merge.
 ---
 
 # OTA tepat sasaran — Afresto Exam & LMS mobile
@@ -49,13 +51,13 @@ HP siswa; armada dorman — tak bisa membuka soal.
 Sebut juga: commit yang diterbitkan, `fingerprint:compare` (Exam), PR berpasangan di backend yang
 harus tayang DULU, dan apakah ada ujian yang sedang berjalan.
 
-## Afresto Exam — armada (potret 5 Des 2026; sumber kebenaran `ota.mjs --daftar`)
+## Afresto Exam — armada (potret 24 Des 2026; sumber kebenaran `ota.mjs --daftar`)
 
 | Status | Armada | Kanal · platform | Runtime | Catatan |
 |---|---|---|---|---|
 | ✅ aktif | `production` | production · android | `85f1babf` | Play 1.1.0 — **satu-satunya Android yang bisa membuka soal** |
 | ✅ aktif | `ios` | production · ios | `90353774` | App Store 1.1.0 build 3 = TestFlight build 3 (biner sama) |
-| 🧪 uji | `preview` | preview · android | `85f1babf` | APK uji internal — **bukan HP siswa** |
+| 🧪 uji | `preview` | preview · android | `8a0cc232` | APK **"Afresto Exam Preview"** `co.afresto.exam.preview` (build `5ed1c118`, exam#193) — berdampingan dengan Play Store, **bukan HP siswa** |
 | 💤 dorman | `production-1.0` | production · android | `c1b93a12` | Play 1.0 — tertahan Integritas |
 | 💤 dorman | `probe` | probe · android | `cffcb994` / `72fc9888` | APK sideload — tertahan Integritas |
 
@@ -70,22 +72,52 @@ harus tayang DULU, dan apakah ada ujian yang sedang berjalan.
 - Prosedur teknis (pin `.gitignore`/`app.json`, cabang `armada/*`) ada di `AGENTS.md` afresto-exam
   dan `rilis-afresto-exam.md` — hanya relevan untuk armada dorman.
 
+### 🧪 APK preview Exam = aplikasi TERPISAH (exam#193, 24 Des 2026)
+
+- Paket **`co.afresto.exam.preview`**, nama "Afresto Exam Preview" → terpasang berdampingan dengan
+  Afresto Exam dari Play Store. APK preview lama (`co.afresto.exam`, runtime `85f1babf`, build
+  `4dde1a72`) sudah DIGANTI: ia bentrok dengan versi Play; minta pemilik menghapusnya dari HP uji.
+- Varian dibentuk `app.config.js` saat `APP_VARIANT=preview` atau `EAS_BUILD_PROFILE=preview`.
+  `ota.mjs preview` membawa `APP_VARIANT=preview` sendiri → OTA preview **selalu lewat `ota.mjs`**.
+- 🔴 **Build APK preview:** `APP_VARIANT=preview npx eas-cli build --profile preview --platform android`.
+  Tanpa variabel itu di laptop → ERRORED di "Configure expo-updates" (build `fecf6ff2`).
+- 🔴 **JANGAN menaruh `env` di `eas.json`** — `eas.json` ikut sidik jari: `env` di profil preview
+  menggeser runtime production `85f1babf → d21389be` (tertangkap sebelum merge). Setiap perubahan
+  `app.config.js`/`eas.json` → buktikan `ota.mjs production --periksa-saja` & `ios --periksa-saja` = matches.
+- APK preview tak pernah lolos Integritas (bukan dari Play) → tak bisa membuka soal sumatif. Untuk uji
+  alur/tampilan.
+- Kalau pemilik menyebut "preview Exam", yang dimaksud APK baru ini; sebelum exam#193 merge, `ota.mjs`
+  di `main` masih menunjuk APK lama.
+
 ## LMS mobile (afresto-next-mobile)
 
 | Kanal | Siapa | Platform |
 |---|---|---|
 | `production` | Play Store + App Store (+ APK demo klien) | Android **dan** iOS |
-| `preview` | APK uji internal (tombol 🧪) | Android |
+| `preview` | APK uji internal **"Afresto Preview"** `co.afresto.next.preview` (tombol 🧪) — berdampingan dengan versi toko | Android |
 | `development` | dev client | — |
 
 - **Bawaan: kedua platform** (`--platform` tak diisi = keduanya). Satu platform saja bila
   perubahannya memang khusus platform itu — sebut alasannya di rencana.
 - 🔴 **`runtimeVersion` LMS = string tetap `"1.0.0"`** → SEMUA build production menerima OTA, dan
-  **tak ada pagar sidik jari**. JS yang memanggil modul native baru akan **crash** di build lama.
+  **tak ada pagar sidik jari** — penggantinya `node scripts/pagar-native.mjs --platform semua|android|ios`
+  (mobile#202/#204: bandingkan dengan build production terakhir per platform, gagal-tertutup). JS yang memanggil modul native baru akan **crash** di build lama.
   Sebelum OTA, periksa diff sejak build produksi terakhir: `package.json` (dependensi native),
   `app.json`/`app.config.js` (plugins), `patches/`. Ada perubahan native → **build baru, bukan OTA**.
 - `npx eas update --channel production --environment production --message "…" --non-interactive`
-  — `--environment` WAJIB.
+  — `--environment` WAJIB. OTA **preview** LMS: `APP_VARIANT=preview` + `--platform android`
+  (tanpa itu bundel dibangun dengan config production).
+
+## 🖱️ Jalur tanpa laptop — Konsol Platform → Rilis Aplikasi (24 Des 2026)
+
+- `super_admin` menekan tombol di **Konsol Platform → Infrastruktur → Rilis Aplikasi** → server memicu
+  `ota.yml` di repo aplikasi lewat GitHub (`GITHUB_OTA_TOKEN`) → runner memakai secret `EXPO_TOKEN`.
+  LMS: `pagar-native.mjs` lalu `eas update`; Exam: `ota.mjs <armada>`. Exam ditolak saat ada siswa ujian.
+  Rincian: next `docs/feature/rilis-aplikasi-konsol.md`; panduan pakai: `docs/catatan/2026-12-24-panduan-kirim-ota-konsol.html`.
+- Agen yang diminta "kirim OTA" tetap menyajikan **rencana kanal** dulu. Bila pemilik ingin menekan
+  sendiri, arahkan ke tombol Konsol yang sesuai rencana; kalau agen menerbitkan dari laptop, riwayat
+  Konsol tak mencatatnya ("perubahan sejak OTA itu" jadi berlebih).
+- Pantau hasil: `gh run list -R Afresto-Next/<repo> --workflow ota.yml`.
 
 ## 🪤 Jebakan lintas aplikasi
 
