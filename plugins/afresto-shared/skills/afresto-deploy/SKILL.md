@@ -12,7 +12,7 @@ description: >-
 
 # Deploy Afresto Next
 
-Tumpukan: **backend Go** (push→GHCR→Watchtower ~5 mnt) · **web React**
+Tumpukan: **backend Go** (merge→GHCR→rollout `api`+`api2` satu per satu oleh runner self-hosted, ±beberapa menit) · **web React**
 (Vite→Cloudflare Worker, **otomatis tiap merge ke `main`** lewat Actions) · **mobile** RN/Expo
 di **repo terpisah** `<repo-mobile>` (EAS OTA, **masih manual**).
 
@@ -127,7 +127,7 @@ Bila sudah ter-push ke **cabang sendiri**, `git push --force-with-lease` aman.
 - 🪤 Jangan mengusulkan `workflow_run` ("setelah Build & Push selesai") — itu **tidak menyala** bila run docker-nya dipicu `GITHUB_TOKEN` (aktor `github-actions[bot]`). Terjadi pada v1.0.1, 17 Sep 2026: image dibangun, migrasi tak pernah dipanggil, tanpa galat.
 - Migrasi jalan **otomatis** di self-hosted runner VM setelah build. `run --rm migrate` sinkron → job GAGAL keras bila error (bukan senyap).
 - Perlu memaksa (mis. migrasi tertunda dari deploy yang gagal): tab **Actions → "Migrate DB (self-hosted)" → Run workflow**, biarkan `paksa` tercentang — rentang diabaikan.
-- **Verifikasi migrasi**: cek tab **Actions → "Migrate DB" hijau** untuk commit itu (`gh` CLI **tersedia**: `gh run list --workflow="Migrate DB (self-hosted)" --limit 1` — agen bisa cek sendiri, tak perlu menyuruh user). Watchtower tukar image `api` di poll berikutnya (~5 mnt), hampir selalu setelah migrasi selesai.
+- **Verifikasi migrasi**: cek tab **Actions → "Migrate DB" hijau** untuk commit itu (`gh` CLI **tersedia**: `gh run list --workflow="Migrate DB (self-hosted)" --limit 1` — agen bisa cek sendiri, tak perlu menyuruh user). Langkah **rollout** di workflow yang SAMA ("Migrate DB + rollout container (self-hosted)") menukar container **sesudah** migrasi — urutannya terjamin, bukan kebetulan waktu poll.
 - **SEBELUM** push migrasi, verifikasi SQL-nya via psql `BEGIN; … ROLLBACK;` di DB lokal. 🪤 Samakan dulu DB lokal ke migrasi terbaru (`goose … up`) — DB dev yang tertinggal membuat hasil uji menyesatkan, dan gejalanya menipu: kolom yang kurang pada tabel ber-`SELECT *` muncul sebagai **404 "sekolah tidak ditemukan"**, bukan galat kolom. Lihat skill `afresto-db-change` / jebakan-rekayasa §4.
 - 🔴 **Nama berkas migrasi = STEMPEL WAKTU** (`YYYYMMDDHHMMSS_nama.sql`, sejak 15 Sep 2026) — buat HANYA lewat `bash backend/scripts/migrasi-baru.sh nama_snake`; JANGAN mengetik nomor urut (`00357_…`): `cek-migrasi.sh`/CI menolaknya. Nomor urut adalah satu pencacah yang dibagi 9 orang → tabrakan lahir SETELAH PR hijau (5× dalam 6 minggu; 15 Sep `00345×2` menghentikan migrasi prod). Prod `goose up -allow-missing` → urutan merge tak penting; berkas 5-digit lama dibiarkan. Rincian: `docs/technique/11-migrasi-stempel-waktu.md`.
 - **Tepat sebelum merge** PR yang menyentuh `backend/internal/db/` (sqlc): `git fetch origin && git merge origin/main` → bila `querier.go`/`models.go` konflik, selesaikan dengan `sqlc generate`, bukan tangan. Tabrakan kode hasil generate adalah sisa risiko yang tak diselesaikan stempel waktu.
@@ -151,19 +151,30 @@ kecil, merge, lalu **Actions → "Migrate DB (self-hosted)" → Run workflow** d
 jangan `sed` global; nomor yang sama bisa milik migrasi lain yang harus tetap.
 
 ### 3. Push backend (SETELAH PR merge ke `main` — lihat Aturan #0)
-Merge PR → `main` diperbarui → GHCR → **Watchtower ~5 mnt** menukar image. Tak ada perubahan backend = tak perlu tunggu Watchtower. (Saat mengembangkan: `git push -u origin <cabang>` lalu PR — jangan push `main`.)
+Merge PR → `main` diperbarui → GHCR → workflow **"Migrate DB + rollout container (self-hosted)"** menukar
+`api` lalu `api2` **satu per satu**, dengan probe sehat langsung ke IP tiap instance di antaranya.
+Tak ada perubahan backend = tak ada yang ditukar. (Saat mengembangkan: `git push -u origin <cabang>`
+lalu PR — jangan push `main`.)
 
-#### ⚠️ SETELAH merge backend: CEK 502 (sudah kambuh 6x)
-Membuat-ulang container `api`/`worker` sering memicu outage total — semua container `Up` tapi
-seluruh rute 502. Praktis **tiap merge backend adalah lemparan dadu**.
-```sh
-curl -s -o /dev/null -w "%{http_code}
-" --max-time 15 https://next.afresto.co/api/v1/auth/me
-# 401 = SEHAT (minta autentikasi) · 502 = outage
-```
-Bila 502 → **Actions → "Ops — pulihkan API" → `restart-docker`** (tanpa SSH, pulih <1 menit).
-Jangan membedah fitur yang baru di-deploy: 502 + container `Up` = restart daemon Docker.
-Detail: `docs/ops-auto-pulih.md`.
+#### ✅ Deploy backend TANPA KEDIP sejak Sep 2026 — "502 tiap deploy" sudah USANG
+Dulu (Jul–Agu 2026, kambuh 6×) membuat-ulang container memacetkan resolver DNS Docker → semua rute
+502. **Sudah diatasi** (`docs/ops-deploy-tanpa-kedip.md`):
+- **#565** — dua instance kembar `api` + `api2`; Caddy melayani `/api` ke **IP statis** → resolver
+  DNS macet tak menjatuhkan apa pun.
+- **#997/#1002** — rollout satu per satu bergerbang sehat (probe langsung ke IP instance, digest
+  wajib cocok, `image prune` + `df -h`). **Watchtower DIPENSIUNKAN** — jangan disebut/dihidupkan lagi.
+
+➡️ **Jangan menunda merge dengan alasan "502 / restart container"** — itu catatan basi. Yang MASIH
+patut ditimbang saat jam ujian/presensi:
+- **migrasi yang mengunci tabel panas** (mis. `latihan`, presensi) → jadwalkan di luar jam sibuk;
+- selama rollout kode **lama & baru melayani bersamaan** beberapa detik → migrasi wajib additive-dulu
+  (skill `afresto-db-change` § Rolling deploy);
+- jam merge yang ditetapkan pemilik (mis. "merge ≥ 13.00" saat lomba/ujian) — tanyakan bila ragu.
+
+Pemeriksaan pasca-merge tetap murah: `curl -s -o /dev/null -w "%{http_code}
+" https://next.afresto.co/api/v1/auth/me`
+→ **401 = sehat**. Bila 502 (seharusnya tak terjadi lagi): **Actions → "Ops — pulihkan API"**
+(`status` dulu untuk melihat, `restart-docker` sebagai jalan terakhir) — `docs/ops-auto-pulih.md`.
 
 ### 4. Deploy WEB — OTOMATIS tiap merge ke `main` (sejak 17 Sep 2026, #824)
 
@@ -270,15 +281,15 @@ cabang+commit di atas dijalankan dan hasilnya cocok.
 
 ## 🏢 GHCR & organisasi GitHub — repo kini di org `Afresto-Next`
 Repo (`next`, `afresto-next-mobile`, `afresto-claude-skills`) pindah dari `ristology/*` → **org `Afresto-Next`** (20 Jul 2026). Runbook transfer lengkap: **`docs/runbook-transfer-next-org.md`**.
-- 🚨 **Transfer repo ke org = path GHCR ikut owner → Watchtower BEKU DIAM-DIAM.** CI tag image `ghcr.io/${GITHUB_REPOSITORY_OWNER}/afresto-next-{api,web,migrate}` — owner mengikuti pemilik repo. Setelah transfer, image baru masuk `ghcr.io/afresto-next/*` TAPI VM `docker-compose.prod.yml` masih pull `ghcr.io/${GHCR_OWNER:-ristology}/*` → **produksi tak update** (image lama tetap jalan, TANPA error). **Package GHCR TIDAK ikut pindah** (tetap milik akun lama; org bikin package BARU yang **private**).
-  **FIX di VM** (`~/afresto-next`): set `GHCR_OWNER=afresto-next` di `.env` → `docker login ghcr.io` (PAT `read:packages`) → `pull api web migrate` → `up -d` → **`restart watchtower`** (watchtower bind `~/.docker/config.json`; tanpa restart pakai creds lama → auto-update mati senyap).
+- 🚨 **Transfer repo ke org = path GHCR ikut owner → produksi BEKU DIAM-DIAM** (riwayat 20 Jul 2026, era Watchtower). CI tag image `ghcr.io/${GITHUB_REPOSITORY_OWNER}/afresto-next-{api,web,migrate}` — owner mengikuti pemilik repo. Setelah transfer, image baru masuk `ghcr.io/afresto-next/*` TAPI VM `docker-compose.prod.yml` masih pull `ghcr.io/${GHCR_OWNER:-ristology}/*` → **produksi tak update** (image lama tetap jalan, TANPA error). **Package GHCR TIDAK ikut pindah** (tetap milik akun lama; org bikin package BARU yang **private**).
+  **FIX di VM** (`~/afresto-next`): set `GHCR_OWNER=afresto-next` di `.env` → `docker login ghcr.io` (PAT `read:packages`) → `pull api web migrate` → `up -d` → (riwayat 20 Jul 2026: saat itu Watchtower juga harus di-restart agar memakai kredensial baru — Watchtower kini sudah dipensiunkan, rollout lewat runner memakai kredensial segar tiap job).
   **Runner self-hosted + variabel Actions `DEPLOY_DIR` IKUT pindah otomatis** (tak perlu daftar ulang; tetap verifikasi Settings→Actions→Runners online). **Rollback**: balik `GHCR_OWNER` lama + pull/up. 🚫 **JANGAN hapus package `ghcr.io/ristology/*` lama** sampai path baru stabil beberapa siklus.
 - 🪤 **`docker compose pull` (tanpa argumen) GAGAL untuk image `:local`** (caddy/backup dibangun DI VM, bukan GHCR) → *"pull access denied … afresto-next-caddy"* — **WAJAR, abaikan**. Pull selektif `pull api web migrate`. `up -d` tak menariknya (image lokal sudah ada).
 
 ## Verifikasi tanpa akses langsung (probe dari luar)
 - **Rute baru ada?** `curl -o /dev/null -w '%{http_code}' https://afresto.co/api/v1/<rute>` → **401 = terdaftar** (backend baru naik), **404 = belum**. Host benar: `afresto.co` / `origin.afresto.co` + prefix `/api/v1`. `api.afresto.co` TIDAK ADA (selalu 404).
 - **Migrasi `schools` sehat?** `GET https://afresto.co/api/v1/public/branding?subdomain=demo` → 200 = `SELECT * schools` sehat.
-- **Perubahan PERILAKU** (bukan rute baru) tak bisa di-probe → jangan klaim "terverifikasi", sebut tunggu Watchtower / uji di `next.afresto.co` (demo, bebas dicoba).
+- **Perubahan PERILAKU** (bukan rute baru) tak bisa di-probe → jangan klaim "terverifikasi", sebut tunggu rollout selesai (Actions hijau) / uji di `next.afresto.co` (demo, bebas dicoba).
 
 ## 🔥 Checklist ringkas sebelum bilang "selesai"
 0. Backend? `gofmt -l backend` kosong + `go build`/`vet` hijau + test menyertai (afresto-testing).
@@ -293,7 +304,7 @@ Repo (`next`, `afresto-next-mobile`, `afresto-claude-skills`) pindah dari `risto
    otomatis bisa memundurkan produksi tanpa galat.
 4. OTA pakai `--environment`, **dari `main`**, dan cabang+commit dicetak lalu **dicocokkan**
    dengan baris `Commit` di hasil publikasi (`*` = tree kotor, kerja sesi lain ikut terkirim).
-5. Backend butuh Watchtower ~5 mnt sebelum diuji; web tunggu workflow selesai (±3–5 mnt) lalu Ctrl+F5.
+5. Backend siap diuji setelah workflow **"Migrate DB + rollout container (self-hosted)"** hijau; web tunggu workflow selesai (±3–5 mnt) lalu Ctrl+F5.
 6. Sentuh auth/nilai? Pertimbangkan `/code-review` pada diff dulu.
 
 Terkait: `afresto-db-change` · `afresto-code-style` (arsitektur berlapis) · `afresto-testing` · `docs/plan/00` (gerbang mutu) · memori `afresto-next-jebakan-rekayasa` (§11b migrate.yml, §11 heredoc), `afresto-next-progress-2026-07-17-sore` (pola worktree), `afresto-next-gcp-vm-deploy`, `afresto-next-frontend-cloudflare-worker`.
